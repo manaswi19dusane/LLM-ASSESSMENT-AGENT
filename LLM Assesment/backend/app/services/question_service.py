@@ -10,7 +10,7 @@ from app.services.openrouter import openrouter_service
 
 def _difficulty_value(d: str | Difficulty) -> int:
     mapping = {"beginner": 0, "intermediate": 1, "advanced": 2, "expert": 3}
-    return mapping.get(str(d), 0)
+    return mapping.get(d.value if isinstance(d, Difficulty) else str(d), 0)
 
 
 def _difficulty_from_value(v: int) -> Difficulty:
@@ -59,7 +59,7 @@ FALLBACK_QUESTIONS = {
 
 async def generate_question_for_session(db: DBSession, session: Session) -> Optional[Question]:
     difficulty = session.current_difficulty
-    diff_key = str(difficulty)
+    diff_key = difficulty.value
     topic_hint = DIFFICULTY_TOPICS.get(diff_key, "")
 
     if not openrouter_service.api_key:
@@ -114,8 +114,8 @@ Return ONLY valid JSON. No markdown, no code fences, no additional text."""
 
 def _add_fallback_question(db: DBSession, session: Session, difficulty: Difficulty, diff_key: str) -> Optional[Question]:
     questions = FALLBACK_QUESTIONS.get(diff_key, FALLBACK_QUESTIONS["beginner"])
-    asked_ids = [q.id for q in db.query(Question.id).filter(Question.session_id == session.id).all()]
-    available = [q for i, q in enumerate(questions) if i not in asked_ids]
+    asked_texts = {text for (text,) in db.query(Question.question_text).filter(Question.session_id == session.id, Question.difficulty == difficulty).all()}
+    available = [q for q in questions if q["question"] not in asked_texts]
     if not available:
         return None
     data = random.choice(available)
@@ -143,9 +143,10 @@ async def verify_and_score(db: DBSession, question: Question, user_answer: str, 
             user_answer=user_answer,
         )
         if result:
-            is_correct = bool(result.get("is_correct", False))
-            explanation = result.get("explanation", question.explanation or "")
-            return is_correct, explanation
+            is_correct = result.get("is_correct")
+            explanation = result.get("explanation")
+            if isinstance(is_correct, bool) and isinstance(explanation, str):
+                return is_correct, explanation
 
     return _fallback_verify(question.correct_answer, user_answer)
 
@@ -171,5 +172,5 @@ def update_difficulty(session: Session) -> bool:
 
 
 def end_session(db: DBSession, session: Session):
+    # The caller commits this with the answer and session counters.
     session.ended_at = datetime.now(timezone.utc)
-    db.commit()
