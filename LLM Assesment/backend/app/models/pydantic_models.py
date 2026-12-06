@@ -15,9 +15,9 @@ class QuestionResponse(BaseModel):
 
 
 class AnswerSubmit(BaseModel):
-    question_id: int
-    user_answer: str
-    time_taken_seconds: int = 0
+    question_id: int = Field(gt=0)
+    user_answer: str = Field(min_length=1, max_length=10000)
+    time_taken_seconds: int = Field(default=0, ge=0, le=86400)
 
 
 class AnswerResponse(BaseModel):
