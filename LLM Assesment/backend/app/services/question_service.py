@@ -9,8 +9,11 @@ from app.services.openrouter import openrouter_service
 
 
 def _difficulty_value(d: str | Difficulty) -> int:
+    # SQLAlchemy returns Difficulty enum members. str(enum) produces
+    # "Difficulty.beginner", not "beginner", so always read .value.
+    value = d.value if isinstance(d, Difficulty) else str(d)
     mapping = {"beginner": 0, "intermediate": 1, "advanced": 2, "expert": 3}
-    return mapping.get(str(d), 0)
+    return mapping.get(value, 0)
 
 
 def _difficulty_from_value(v: int) -> Difficulty:
@@ -30,7 +33,7 @@ FALLBACK_QUESTIONS = {
         {"question": "What does LLM stand for?", "correct_answer": "Large Language Model", "explanation": "LLM stands for Large Language Model — a neural network trained on vast amounts of text data to understand and generate human-like language."},
         {"question": "What is a token in the context of LLMs?", "correct_answer": "A token is a unit of text that an LLM processes, typically a word, subword, or character.", "explanation": "Tokens are the basic units of input/output for LLMs. A single word may be split into multiple tokens, and LLMs have a maximum token limit for context windows."},
         {"question": "What does the 'temperature' parameter control in an LLM?", "correct_answer": "Temperature controls randomness in output — higher values (e.g., 1.5) produce more creative/random text, lower values (e.g., 0.1) produce more deterministic/focused text.", "explanation": "Temperature scales the probability distribution over next tokens. Lower temperature makes the model more confident and repetitive; higher temperature makes it more exploratory and diverse."},
-        {"question": "What is a prompt in the context of LLMs?", "correct_answer": "A prompt is the input text given to an LLM to guide its generation, often including instructions, context, or a question.", "explanation": "Prompts are how users interact with LLMs. Prompt engineering is the practice of crafting prompts to get desired outputs from the model."},
+        {"question": "What is a prompt in the context of LLMs?", "correct_answer": "A prompt is the input text given to an LLM to guide its generation, often including instructions, context, or a question.", "explanation": "Prompts are how users interact with LLMs. Prompt engineering is the practice of crafting prompts to get desired outputs from an LLM."},
         {"question": "Name one common application of LLMs.", "correct_answer": "Chatbots and conversational AI (e.g., ChatGPT, Claude)", "explanation": "LLMs power chatbots, content generation, code assistants, translation, summarization, and many other applications."},
     ],
     "intermediate": [
@@ -48,18 +51,18 @@ FALLBACK_QUESTIONS = {
         {"question": "What is knowledge distillation in LLMs?", "correct_answer": "Knowledge distillation trains a smaller 'student' model to mimic the behavior of a larger 'teacher' model, transferring capabilities in a compressed form.", "explanation": "Distillation is used to create smaller, faster models (e.g., DistilBERT, Phi-2) that retain much of the larger model's performance while being more deployable."},
     ],
     "expert": [
-        {"question": "What is sparse attention and why is it important for long-context LLMs?", "correct_answer": "Sparse attention limits which tokens can attend to which other tokens using patterns (e.g., sliding window, dilated, global), reducing O(n^2) complexity to near O(n).", "explanation": "Full attention scales quadratically with sequence length. Sparse attention patterns (e.g., Longformer, BigBird, Sparse Transformers) enable processing of very long sequences (100k+ tokens) efficiently."},
+        {"question": "What is sparse attention and why is it important for long-context LLMs?", "correct_answer": "Sparse attention limits which tokens can attend to which other tokens using patterns (e.g., sliding window, dilated, global), reducing O(n^2) complexity to near O(n).", "explanation": "Full attention scales quadratically with sequence length. Sparse attention patterns (e.g., Longformer, BigBird, Sparse Transformers) enable processing of very long sequences efficiently."},
         {"question": "What is Constitutional AI?", "correct_answer": "Constitutional AI is a training approach where an LLM is given a set of principles/rules and uses self-critique and revision to align its behavior without extensive human feedback.", "explanation": "Developed by Anthropic, Constitutional AI uses the model itself to generate critiques and revisions based on a constitution, reducing reliance on human labelers for alignment."},
-        {"question": "What are scaling laws in the context of LLMs?", "correct_answer": "Scaling laws describe predictable relationships between model size, dataset size, compute budget, and model performance — showing that performance improves predictably with scale.", "explanation": "Kaplan et al. and Chinchilla scaling laws show that jointly scaling model parameters and training data is critical. The Chinchilla law suggests models should be trained on ~20x more tokens than parameters."},
-        {"question": "What is tool-use or function calling in LLM agents?", "correct_answer": "Tool-use allows LLMs to call external APIs, functions, or tools by generating structured outputs that trigger actions, enabling agents to interact with the real world.", "explanation": "Advanced LLMs can decide when to use tools, pass parameters, and incorporate results. This enables agentic workflows: web search, code execution, database queries, and multi-step task completion."},
-        {"question": "What is the difference between position encoding methods like RoPE and ALiBi?", "correct_answer": "RoPE (Rotary Position Embedding) encodes position by rotating query/key vectors, while ALiBi (Attention with Linear Biases) adds a bias term to attention scores based on distance, each enabling length generalization.", "explanation": "RoPE is used in Llama, Mistral, and GPT-NeoX. It provides relative position information via rotation matrices. ALiBi (used in BLOOM, MPT) is simpler and can extrapolate to longer sequences than seen in training."},
+        {"question": "What are scaling laws in the context of LLMs?", "correct_answer": "Scaling laws describe predictable relationships between model size, dataset size, compute budget, and model performance — showing that performance improves predictably with scale.", "explanation": "Kaplan et al. and Chinchilla scaling laws show that jointly scaling model parameters and training data is critical."},
+        {"question": "What is tool-use or function calling in LLM agents?", "correct_answer": "Tool-use allows an LLM to call external APIs, functions, or tools by generating structured outputs that trigger actions, enabling agents to interact with the real world.", "explanation": "Advanced LLMs can decide when to use tools, pass parameters, and incorporate results. This enables agentic workflows."},
+        {"question": "What is the difference between position encoding methods like RoPE and ALiBi?", "correct_answer": "RoPE encodes position by rotating query/key vectors, while ALiBi adds a distance-based bias to attention scores.", "explanation": "Both methods provide position information to transformer attention mechanisms."},
     ],
 }
 
 
 async def generate_question_for_session(db: DBSession, session: Session) -> Optional[Question]:
     difficulty = session.current_difficulty
-    diff_key = str(difficulty)
+    diff_key = difficulty.value
     topic_hint = DIFFICULTY_TOPICS.get(diff_key, "")
 
     if not openrouter_service.api_key:
@@ -114,10 +117,15 @@ Return ONLY valid JSON. No markdown, no code fences, no additional text."""
 
 def _add_fallback_question(db: DBSession, session: Session, difficulty: Difficulty, diff_key: str) -> Optional[Question]:
     questions = FALLBACK_QUESTIONS.get(diff_key, FALLBACK_QUESTIONS["beginner"])
-    asked_ids = [q.id for q in db.query(Question.id).filter(Question.session_id == session.id).all()]
-    available = [q for i, q in enumerate(questions) if i not in asked_ids]
+    asked_texts = {
+        text for (text,) in db.query(Question.question_text)
+        .filter(Question.session_id == session.id)
+        .all()
+    }
+    available = [item for item in questions if item["question"] not in asked_texts]
     if not available:
-        return None
+        # Recycle the bank only after every question at this level has been used.
+        available = questions
     data = random.choice(available)
     question = Question(
         session_id=session.id,
